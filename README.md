@@ -4,7 +4,9 @@
 
 Maildesk is a modern, high-performance desktop mail client designed for speed, security, and absolute privacy. Unlike webmail or other clients, Maildesk is **local-first**: your messages and credentials stay on your device, protected by strong encryption.
 
-![Maildesk UI](https://github.com/nirbhontop/maildesk/raw/main/assets/screenshot.png) *(Placeholder: add your screenshot here)*
+| Empty state | Populated inbox (demo mode) | Compose |
+|---|---|---|
+| ![empty](docs/01_empty.png) | ![inbox](docs/02_inbox.png) | ![compose](docs/03_compose.png) |
 
 ## Features
 
@@ -54,6 +56,17 @@ iscc installer.iss
 - **Vault Location**: 
   - Windows: `%APPDATA%\Maildesk\vault.json`
   - Overridable via `MAILDESK_DATA_DIR` environment variable.
+
+## Demo mode
+
+Maildesk can run with a built-in sample mailbox so you can explore the interface without connecting a real account:
+
+```powershell
+$env:MAILDESK_DEMO = "1"
+.\maildesk.exe
+```
+
+The demo account (`demo@maildesk.example`) is seeded in-memory only — it never writes to the vault and makes no network calls. All sample messages are clearly labelled as demo data.
 
 ## License
 

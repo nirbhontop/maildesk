@@ -190,6 +190,11 @@ pub struct Account {
     pub auth: AuthMethod,
     #[serde(default)]
     pub accept_invalid_certs: bool,
+    /// In-memory only. Marks a sample account seeded by demo mode
+    /// (`MAILDESK_DEMO=1`). It never connects to a real server and is
+    /// never written to the vault.
+    #[serde(default)]
+    pub demo: bool,
 }
 
 impl fmt::Debug for Account {
@@ -242,6 +247,7 @@ impl Account {
             username,
             auth: AuthMethod::Password { password },
             accept_invalid_certs,
+            demo: false,
         }
     }
 
@@ -281,6 +287,7 @@ impl Account {
                 expires_at,
             },
             accept_invalid_certs: false,
+            demo: false,
         }
     }
 

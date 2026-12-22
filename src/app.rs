@@ -363,6 +363,10 @@ impl App {
         self.auth_error = None;
         self.screen = Screen::Unlocked;
 
+        if demo_mode_enabled() {
+            self.accounts.push(demo_account());
+        }
+
         let accounts_copy = self.accounts.clone();
         for account in accounts_copy {
             self.start_worker(ctx, account);
@@ -412,6 +416,10 @@ impl App {
                 loading: true,
                 ..Default::default()
             });
+        if account.demo {
+            self.seed_demo_data(&account);
+            return;
+        }
         self.pending_refresh.insert(account.id.clone());
         match worker::spawn(
             account.clone(),
@@ -432,6 +440,178 @@ impl App {
                 self.toast(ToastKind::Error, error);
             }
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // Demo mode (MAILDESK_DEMO=1): in-memory sample mailbox, no network
+    // -----------------------------------------------------------------------
+
+    fn seed_demo_data(&mut self, account: &Account) {
+        let id = &account.id;
+        let now = chrono::Utc::now().timestamp();
+        let inbox = "Inbox".to_string();
+        let sent = "Sent".to_string();
+        let drafts = "Drafts".to_string();
+        let archive = "Archive".to_string();
+
+        let demo = |kind: FolderKind,
+                    name: &str,
+                    unread: u32,
+                    total: u32|
+                -> Folder {
+            Folder {
+                name: name.to_string(),
+                display_name: name.to_string(),
+                kind,
+                unread,
+                total,
+            }
+        };
+
+        self.folder_states.insert(
+            id.clone(),
+            AccountFolders {
+                folders: vec![
+                    demo(FolderKind::Inbox, "Inbox", 2, 8),
+                    demo(FolderKind::Sent, "Sent", 0, 2),
+                    demo(FolderKind::Drafts, "Drafts", 0, 1),
+                    demo(FolderKind::Archive, "Archive", 0, 1),
+                    demo(FolderKind::Spam, "Spam", 0, 0),
+                    demo(FolderKind::Trash, "Trash", 0, 0),
+                ],
+                loaded: true,
+                loading: false,
+                error: None,
+            },
+        );
+
+        fn summary(
+            id: &str,
+            folder: &str,
+            kind: FolderKind,
+            uid: u32,
+            from_name: &str,
+            from_email: &str,
+            to: &str,
+            subject: &str,
+            age_secs: i64,
+            seen: bool,
+            flagged: bool,
+        ) -> MessageSummary {
+            MessageSummary {
+                key: MsgKey {
+                    account_id: id.to_string(),
+                    folder: folder.to_string(),
+                    uid,
+                },
+                folder_kind: kind,
+                subject: subject.to_string(),
+                from_name: from_name.to_string(),
+                from_email: from_email.to_string(),
+                to: to.to_string(),
+                // date_ts carries the age in seconds; the caller converts it
+                // to an absolute timestamp relative to `now`.
+                date_ts: age_secs,
+                seen,
+                flagged,
+                answered: seen,
+                size: 1_024,
+                message_id: format!("<demo-{uid}@maildesk.example>"),
+            }
+        }
+
+        let inbox_msgs = vec![
+            summary(id, &inbox, FolderKind::Inbox, 101, "GitHub", "notifications@github.com", "demo@maildesk.example", "ci: your PR #4821 passed all checks", 40 * 60, false, true),
+            summary(id, &inbox, FolderKind::Inbox, 100, "Figma", "hello@figma.com", "demo@maildesk.example", "Design review: Maildesk mobile screens", 2 * 3600, false, false),
+            summary(id, &inbox, FolderKind::Inbox, 99, "Stripe", "receipts@stripe.com", "demo@maildesk.example", "Your receipt for Maildesk Pro (DEMO)", 5 * 3600, true, false),
+            summary(id, &inbox, FolderKind::Inbox, 98, "Notion", "team@makenotion.com", "demo@maildesk.example", "Weekly summary: 4 pages updated", 26 * 3600, true, false),
+            summary(id, &inbox, FolderKind::Inbox, 97, "Linear", "notifications@linear.app", "demo@maildesk.example", "Your sprint \"Maildesk 0.2\" is 80% complete", 30 * 3600, true, false),
+            summary(id, &inbox, FolderKind::Inbox, 96, "GitHub", "notifications@github.com", "demo@maildesk.example", "security: a new advisory was published (DEMO)", 50 * 3600, true, false),
+            summary(id, &inbox, FolderKind::Inbox, 95, "Airbnb", "no-reply@airbnb.com", "demo@maildesk.example", "Your trip to Lisbon is confirmed", 72 * 3600, true, false),
+            summary(id, &inbox, FolderKind::Inbox, 94, "GitHub", "notifications@github.com", "demo@maildesk.example", "release: maildesk v0.1.0 was published", 80 * 3600, true, false),
+        ];
+
+        let cache = self.caches.entry((id.clone(), inbox.clone())).or_default();
+        cache.loaded = true;
+        cache.loading = false;
+        cache.loading_more = false;
+        cache.has_more = false;
+        cache.total = inbox_msgs.len() as u32;
+        cache.messages = inbox_msgs
+            .iter()
+            .map(|m| {
+                let mut m = m.clone();
+                m.date_ts = now - m.date_ts;
+                m
+            })
+            .collect();
+
+        // A couple of sample messages in the other folders, so the sidebar
+        // counts and the individual-folder views are not empty.
+        let extra: Vec<(String, Vec<MessageSummary>)> = vec![
+            (
+                sent.clone(),
+                vec![
+                    {
+                        let m = summary(id, &sent, FolderKind::Sent, 200, "", "", "Ada Lovelace <ada@example.com>", "Re: onboarding for the design system", 24 * 3600, true, false);
+                        let mut m = m.clone(); m.date_ts = now - 24 * 3600; m
+                    },
+                ],
+            ),
+            (
+                drafts.clone(),
+                vec![
+                    {
+                        let m = summary(id, &drafts, FolderKind::Drafts, 300, "", "", "", "Roadmap for Q1", 12 * 3600, true, false);
+                        let mut m = m.clone(); m.date_ts = now - 12 * 3600; m
+                    },
+                ],
+            ),
+            (
+                archive.clone(),
+                vec![
+                    {
+                        let m = summary(id, &archive, FolderKind::Archive, 400, "The Developer Newsletter", "news@example.com", "demo@maildesk.example", "Developer tools: monthly digest (DEMO)", 90 * 3600, true, false);
+                        let mut m = m.clone(); m.date_ts = now - 90 * 3600; m
+                    },
+                ],
+            ),
+        ];
+        for (folder, messages) in extra {
+            let cache = self.caches.entry((id.clone(), folder.clone())).or_default();
+            cache.loaded = true;
+            cache.total = messages.len() as u32;
+            cache.messages = messages;
+        }
+
+        // Preload a body for the most recent inbox message so the right pane
+        // shows content immediately.
+        let sel_key = MsgKey {
+            account_id: id.clone(),
+            folder: inbox.clone(),
+            uid: 101,
+        };
+        self.bodies.insert(
+            sel_key.clone(),
+            BodyState::Loaded(MessageBody {
+                key: sel_key.clone(),
+                subject: "ci: your PR #4821 passed all checks".to_string(),
+                from_name: "GitHub".to_string(),
+                from_email: "notifications@github.com".to_string(),
+                to: vec!["demo@maildesk.example".to_string()],
+                cc: vec![],
+                date_ts: now - 40 * 60,
+                text: "Your pull request #4821 (maildesk: Add offline search) was merged into main.\n\nAll 24 checks passed:\n  - cargo test: 312 tests passed\n  - cargo clippy: 0 warnings\n  - lints: clean\n\nMerged at 14:02 UTC.\n\n---\nThis is sample data. Maildesk demo mode (MAILDESK_DEMO=1) seeds a fake mailbox so you can explore the interface without connecting a real account.".to_string(),
+                links: vec!["https://github.com/maildesk/maildesk/pull/4821".to_string()],
+                remote_content_blocked: false,
+                attachments: vec![],
+                message_id: Some("<demo-101@maildesk.example>".to_string()),
+                references: vec!["<demo-100@maildesk.example>".to_string()],
+                html_only: false,
+            }),
+        );
+        self.selected = Some(sel_key);
+        self.view = View::Unified(FolderKind::Inbox);
     }
 
     pub fn refresh_all(&mut self) {
@@ -1640,5 +1820,42 @@ impl eframe::App for App {
         } else {
             crate::ui::draw_auth(self, ctx);
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Demo mode (MAILDESK_DEMO=1): seed a sample in-memory mailbox so the UI can
+// be explored — or screenshotted for docs — without a real account. The demo
+// account is in-memory only: it is never written to the vault and no network
+// connection is made for it.
+// ---------------------------------------------------------------------------
+
+fn demo_mode_enabled() -> bool {
+    match std::env::var("MAILDESK_DEMO") {
+        Ok(value) => value == "1"
+            || value.eq_ignore_ascii_case("true")
+            || value.eq_ignore_ascii_case("on"),
+        Err(_) => false,
+    }
+}
+
+fn demo_account() -> Account {
+    Account {
+        id: "demo".to_string(),
+        name: "Demo Mailbox".to_string(),
+        email: "demo@maildesk.example".to_string(),
+        provider: Provider::Google,
+        imap_host: "imap.gmail.com".to_string(),
+        imap_port: 993,
+        imap_security: Security::Tls,
+        smtp_host: "smtp.gmail.com".to_string(),
+        smtp_port: 465,
+        smtp_security: Security::Tls,
+        username: "demo@maildesk.example".to_string(),
+        auth: AuthMethod::Password {
+            password: String::new(),
+        },
+        accept_invalid_certs: false,
+        demo: true,
     }
 }

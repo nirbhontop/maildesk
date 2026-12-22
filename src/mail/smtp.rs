@@ -206,6 +206,7 @@ mod tests {
                 password: "secret".into(),
             },
             accept_invalid_certs: false,
+            demo: false,
         }
     }
 
